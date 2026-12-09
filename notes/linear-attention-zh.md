@@ -330,7 +330,7 @@ o_t^\top=\frac{\phi(q_t)^\top S_t}{\phi(q_t)^\top z_t}.
 \underbrace{q_t^\top}_{1\times d}
 \underbrace{K_{\le t}^\top}_{d\times t}
 &=\underbrace{a_t}_{1\times t},\\
-\operatorname{softmax}\left(\underbrace{a_t/\sqrt d}_{1\times t}\right)
+\mathrm{softmax}\left(\underbrace{a_t/\sqrt d}_{1\times t}\right)
 &=\underbrace{p_t}_{1\times t},\\
 \underbrace{p_t}_{1\times t}
 \underbrace{V_{\le t}}_{t\times d}
