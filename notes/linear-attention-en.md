@@ -21,23 +21,23 @@ The shape of every input and output in the two multiplication paths is:
 
 ![Matrix multiplication order: QK followed by V, versus KV followed by Q](./assets/associativity-shapes.svg)
 
-$
+```math
 \begin{aligned}
 \underbrace{Q}_{N\times d}\underbrace{K^\top}_{d\times N}
 &=\underbrace{A}_{N\times N},\\
 \underbrace{A}_{N\times N}\underbrace{V}_{N\times d}
 &=\underbrace{O}_{N\times d}.
 \end{aligned}
-$
+```
 
-$
+```math
 \begin{aligned}
 \underbrace{K^\top}_{d\times N}\underbrace{V}_{N\times d}
 &=\underbrace{S}_{d\times d},\\
 \underbrace{Q}_{N\times d}\underbrace{S}_{d\times d}
 &=\underbrace{O}_{N\times d}.
 \end{aligned}
-$
+```
 
 The two orders have very different costs:
 
@@ -201,7 +201,7 @@ z=\sum_i\phi(k_i)\in\mathbb{R}^r.
 
 Apply the mapping to each token independently: $`Q,K`$ of shape $`N\times d`$ become $`\Phi_Q,\Phi_K`$ of shape $`N\times r`$, while $`V`$ remains $`N\times d`$.
 
-$
+```math
 \Phi_Q=
 \begin{bmatrix}
 \phi(q_1)^\top\\ \vdots\\ \phi(q_N)^\top
@@ -211,9 +211,9 @@ $
 \begin{bmatrix}
 \phi(k_1)^\top\\ \vdots\\ \phi(k_N)^\top
 \end{bmatrix}_{N\times r}.
-$
+```
 
-$
+```math
 \begin{aligned}
 \underbrace{\Phi_K^\top}_{r\times N}
 \underbrace{V}_{N\times d}
@@ -229,7 +229,7 @@ $
 &=\underbrace{b}_{N\times1},\\
 O_{ij}&=U_{ij}/b_i.
 \end{aligned}
-$
+```
 
 The denominator $`b`$ is broadcast across the $`d`$ output columns of each row. Both the original and reassociated computations produce $`N\times d`$ outputs. This global-state matrix form is valid when all queries may attend to the same keys; for causal attention each query requires its own prefix state, as described in Section 6.
 
@@ -269,7 +269,7 @@ The mapped attention output is $`1060/43\approx24.651`$, exactly the same as eva
 
 The same numerical example in matrix form ($`t=3`$, $`d=1`$, $`r=3`$):
 
-$
+```math
 \begin{aligned}
 \underbrace{\begin{bmatrix}
 1&1&1\\
@@ -286,13 +286,13 @@ $
 \underbrace{\begin{bmatrix}1\\1\\1\end{bmatrix}}_{3\times1}
 &=\underbrace{\begin{bmatrix}3\\6\\14/\sqrt2\end{bmatrix}}_{z:\,3\times1}.
 \end{aligned}
-$
+```
 
-$
+```math
 \underbrace{\begin{bmatrix}1&2&4/\sqrt2\end{bmatrix}}_{1\times3}
 \underbrace{\begin{bmatrix}60\\140\\360/\sqrt2\end{bmatrix}}_{3\times1}
 =\underbrace{[1060]}_{1\times1}.
-$
+```
 
 The denominator is a $`1\times3`$ row times the $`3\times1`$ vector $`z`$, yielding the scalar 43. Dividing the $`1\times1`$ numerator by 43 gives the output.
 
@@ -325,7 +325,7 @@ Assume a single attention head, query/key and value dimensions $`d`$, and a caus
 
 The complete shape flow for a single query is shown below. Here $`K_{\le t},V_{\le t}`$ each have shape $`t\times d`$, including the current token. The query is a column vector of shape $`d\times1`$ before transposition.
 
-$
+```math
 \begin{aligned}
 \underbrace{q_t^\top}_{1\times d}
 \underbrace{K_{\le t}^\top}_{d\times t}
@@ -336,7 +336,7 @@ $
 \underbrace{V_{\le t}}_{t\times d}
 &=\underbrace{o_t^\top}_{1\times d}.
 \end{aligned}
-$
+```
 
 **Step A: compute query-key scores.** Multiplying a row vector of shape $`1\times d`$ by a key matrix of shape $`d\times t`$ gives $`t`$ dot products. Each dot product requires $`d`$ multiplications and $`d-1`$ additions:
 
@@ -392,7 +392,7 @@ Let the mapped query/key dimension be $`r`$. The value dimension remains $`d`$. 
 
 The current raw query, key and value are each $`d\times1`$ columns. After mapping, $`\phi(q_t)`$ and $`\phi(k_t)`$ are $`r\times1`$ columns; $`v_t`$ is unchanged. The entire recurrent step has the following shape flow:
 
-$
+```math
 \begin{aligned}
 \underbrace{\phi(k_t)}_{r\times1}
 \underbrace{v_t^\top}_{1\times d}
@@ -412,7 +412,7 @@ $
 \underbrace{u_t}_{1\times d}/\underbrace{b_t}_{\text{scalar}}
 &=\underbrace{o_t^\top}_{1\times d}.
 \end{aligned}
-$
+```
 
 Here $`b_t`$ is a scalar, broadcast across all $`d`$ numerator elements. During causal prefill, the same step produces one $`1\times d`$ output row at each position, which are stacked into an $`N\times d`$ matrix. A conceptual stack of all prefix states has shape $`N\times r\times d`$, with normalization states $`N\times r`$, but a sequential recurrence need only retain the current states. Parallel kernels may use extra workspace.
 
