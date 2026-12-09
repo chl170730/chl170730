@@ -228,6 +228,173 @@ $$
 
 状态不依赖未来的 Query，可以随着序列增长持续复用。Prefill 可以采用前缀扫描（Prefix Scan）或分块计算，不能简单地让全部因果 Query 访问同一个全局状态。
 
+### 6.1 Full Attention：逐项计算运算量
+
+假设只有一个 Attention Head，Query、Key、Value 的维度均为 $d$，因果序列长度为 $N$。对于位置 $t$ 的 Query，它需要关注包括自己在内的 $t$ 个 Key。
+
+**步骤 A：计算 Query-Key 点积。** 将形状为 $1\times d$ 的 Query 与形状为 $d\times t$ 的 Key 矩阵相乘，得到 $t$ 个点积。每个点积需要 $d$ 次乘法和 $d-1$ 次加法：
+
+$$
+C_{QK}(t)=t(2d-1).
+$$
+
+**步骤 B：缩放和 Softmax。** 以简单的数值稳定实现为例，需要对 $t$ 个得分缩放、寻找最大值、逐项减去最大值、计算指数、求和、逐项除以总和。这些操作各自需要 $O(t)$ 的计算量。由于指数、比较、除法与乘加运算的硬件成本不同，下面的主要点积 FLOP 统计不包含这一部分。
+
+**步骤 C：对 Value 加权求和。** 将形状为 $1\times t$ 的权重向量与形状为 $t\times d$ 的 Value 矩阵相乘，得到 $d$ 个长度为 $t$ 的点积：
+
+$$
+C_{AV}(t)=d(2t-1).
+$$
+
+因此，单步 Decode 中主要注意力运算量为：
+
+$$
+\begin{aligned}
+C_{\mathrm{full}}(t)
+&=t(2d-1)+d(2t-1)\\
+&=4td-t-d\\
+&\approx4td=O(td).
+\end{aligned}
+$$
+
+对于因果 Prefill，需要计算所有位置的 Query。有效 Query-Key 连接数量形成下三角结构：
+
+$$
+\sum_{t=1}^N t=\frac{N(N+1)}2.
+$$
+
+所以总计算量为：
+
+$$
+\begin{aligned}
+C_{\mathrm{full,prefill}}
+&=\sum_{t=1}^N [(4d-1)t-d]\\
+&=(4d-1)\frac{N(N+1)}2-Nd\\
+&\approx2dN(N+1)=O(N^2d).
+\end{aligned}
+$$
+
+如果不使用因果掩码，稠密 Attention 的主要计算量则约为 $4N^2d$。FlashAttention 改变计算执行方式和数据搬运开销，但不会减少逻辑上需要计算的注意力连接数量。
+
+### 6.2 Linear Attention：逐项计算状态更新和查询的运算量
+
+设映射后的 Query、Key 维度为 $r$，Value 维度仍然为 $d$。在特征映射已经完成的前提下，每个 Token 执行以下运算：
+
+| 操作 | 矩阵形状或计算方式 | 运算量 |
+|---|---|---:|
+| 计算 $\phi(k_t)v_t^\top$ | $(r\times1)(1\times d)$ | $rd$ 次乘法 |
+| 累加至 $S_{t-1}$ | $r\times d$ | $rd$ 次加法 |
+| 更新 $z_t$ | 长度为 $r$ 的向量 | $r$ 次加法 |
+| 计算 $\phi(q_t)^\top S_t$ | $(1\times r)(r\times d)$ | $d(2r-1)$ |
+| 计算 $\phi(q_t)^\top z_t$ | 长度为 $r$ 的点积 | $2r-1$ |
+| 对输出归一化 | $d$ 个元素除以分母 | $d$ 次除法 |
+
+将以上运算逐项相加，每次标量算术操作记为一次：
+
+$$
+\begin{aligned}
+C_{\mathrm{linear}}(t)
+&=rd+rd+r+d(2r-1)+(2r-1)+d\\
+&=4rd+3r-1\\
+&=O(rd).
+\end{aligned}
+$$
+
+注意公式中已经没有 $t$。每一步只更新并查询固定大小的状态，不需要遍历历史 Token。
+
+按照上述递归方式处理全部 $N$ 个位置，Prefill 运算量为：
+
+$$
+C_{\mathrm{linear,prefill}}
+=N(4rd+3r-1)=O(Nrd).
+$$
+
+这是直接递归实现的运算量，不是所有并行或分块 Kernel 的精确运算量。此处暂不计算特征映射自身开销；一次融合乘加（FMA）按两次算术 FLOP 计数。除法按一次标量操作统计，不意味着它与加法具有相同的实际执行成本。
+
+### 6.3 代入具体数值
+
+假设序列长度 $N=8192$，Head Dimension $d=128$，示例特征映射维度 $r=128$。
+
+**Full Attention 的因果 Prefill：**
+
+$$
+\begin{aligned}
+\text{有效连接数}
+&=\frac{8192(8193)}2=33{,}558{,}528,\\
+C_{\mathrm{full,prefill}}
+&=511(33{,}558{,}528)-8192(128)\\
+&=17{,}147{,}359{,}232.
+\end{aligned}
+$$
+
+**Linear Attention 的递归 Prefill：**
+
+$$
+\begin{aligned}
+C_{\mathrm{linear,step}}
+&=4(128)(128)+3(128)-1\\
+&=65{,}919,\\
+C_{\mathrm{linear,prefill}}
+&=8192(65{,}919)=540{,}008{,}448.
+\end{aligned}
+$$
+
+**Full Attention 在位置 8192 的单步 Decode：**
+
+$$
+C_{\mathrm{full}}(8192)
+=4(8192)(128)-8192-128
+=4{,}185{,}984.
+$$
+
+而 Linear Attention 在相同位置仍然只需要 65,919 次标量算术操作。
+
+| 阶段 | Full Attention（主要点积） | Linear Attention（状态更新及查询） | Full / Linear |
+|---|---:|---:|---:|
+| 因果 Prefill | 17.147 G | 0.540 G | 31.75 倍 |
+| 单步 Decode | 4.186 M | 65,919 | 63.50 倍 |
+
+以上是示例算术运算量，不是实际运行速度的提升倍数。Full Attention 的额外 Softmax 操作与 Linear Attention 的特征映射计算均未计入。数据访问、Kernel 启动开销及 GPU 利用率也会影响最终性能。
+
+特别注意：$r=128$ 只是为了说明复杂度而设定的示例，并不是前文二阶泰勒映射在 $d=128$ 时的实际维度。后者需要：
+
+$$
+r=1+d+\frac{d(d+1)}2=8385.
+$$
+
+如此大的映射维度可能使 Linear Attention 在该序列长度下失去计算优势。
+
+### 6.4 历史缓存空间的具体推导
+
+Full Attention 每个 Head 保存 $N$ 个 Key 和 $N$ 个 Value 向量：
+
+$$
+M_{\mathrm{full}}=2Nd\quad\text{elements}.
+$$
+
+Linear Attention 保存一个 $r\times d$ 状态矩阵以及一个长度为 $r$ 的归一化向量：
+
+$$
+M_{\mathrm{linear}}=rd+r\quad\text{elements}.
+$$
+
+假设所有缓存元素均使用 FP16（每元素 2 Bytes），代入同样的数据：
+
+$$
+\begin{aligned}
+B_{\mathrm{full}}
+&=2(8192)(128)(2)=4{,}194{,}304\ \text{bytes}\\
+&=4\ \text{MiB},\\
+B_{\mathrm{linear}}
+&=(128^2+128)(2)=33{,}024\ \text{bytes}\\
+&=32.25\ \text{KiB}.
+\end{aligned}
+$$
+
+缓存容量相差约 127 倍。如果递归状态使用 FP32（每元素 4 Bytes），状态容量为 64.5 KiB，此时容量比约为 63.5 倍。
+
+### 6.5 复杂度汇总
+
 | 注意力机制 | Prefill 计算量 | 单步 Decode 计算量 | 单 Head 历史状态空间 |
 |---|---|---|---|
 | Full Softmax | $O(N^2d)$ | $O(Nd)$ | $O(Nd)$ |
