@@ -228,6 +228,171 @@ $$
 
 The state is query-independent and can be reused as the sequence grows. Prefill can use prefix scans or chunked computations; a single global state cannot serve every causal query.
 
+### 6.1 Full attention: count the operations
+
+Assume a single attention head, query/key and value dimensions $d$, and a causal sequence of $N$ tokens. At position $t$, the current query attends to $t$ keys, including its own.
+
+**Step A: compute query-key scores.** Multiplying a row vector of shape $1\times d$ by a key matrix of shape $d\times t$ gives $t$ dot products. Each dot product requires $d$ multiplications and $d-1$ additions:
+
+$$
+C_{QK}(t)=t(2d-1).
+$$
+
+**Step B: scale and normalize.** For a simple numerically stable softmax, scale the $t$ scores, find their maximum, subtract it from each score, exponentiate, sum, and divide each exponential by the sum. Each of these passes costs $O(t)$. Exponentials, comparisons and divisions have different hardware costs from multiply-adds, so they are not included in the following main dot-product FLOP count.
+
+**Step C: aggregate values.** Multiplying the resulting $1\times t$ weight vector by a $t\times d$ value matrix gives $d$ dot products of length $t$:
+
+$$
+C_{AV}(t)=d(2t-1).
+$$
+
+The main attention arithmetic per decode step is therefore
+
+$$
+\begin{aligned}
+C_{\mathrm{full}}(t)
+&=t(2d-1)+d(2t-1)\\
+&=4td-t-d\\
+&\approx4td=O(td).
+\end{aligned}
+$$
+
+For causal prefill, sum over all query positions. The number of allowed query-key pairs is triangular:
+
+$$
+\sum_{t=1}^N t=\frac{N(N+1)}2.
+$$
+
+Hence
+
+$$
+\begin{aligned}
+C_{\mathrm{full,prefill}}
+&=\sum_{t=1}^N [(4d-1)t-d]\\
+&=(4d-1)\frac{N(N+1)}2-Nd\\
+&\approx2dN(N+1)=O(N^2d).
+\end{aligned}
+$$
+
+The leading term for non-causal dense attention would instead be $4N^2d$. FlashAttention changes the execution and memory traffic, not the number of logically required attention pairs.
+
+### 6.2 Linear attention: count state updates and queries
+
+Let the mapped query/key dimension be $r$. The value dimension remains $d$. Once the feature vectors are available, the recurrent formulation performs the following operations for each token:
+
+| Operation | Shape / calculation | Arithmetic count |
+|---|---|---:|
+| Compute $\phi(k_t)v_t^\top$ | $(r\times1)(1\times d)$ | $rd$ multiplications |
+| Add to $S_{t-1}$ | $r\times d$ | $rd$ additions |
+| Update $z_t$ | length $r$ | $r$ additions |
+| Compute $\phi(q_t)^\top S_t$ | $(1\times r)(r\times d)$ | $d(2r-1)$ |
+| Compute $\phi(q_t)^\top z_t$ | dot product of length $r$ | $2r-1$ |
+| Normalize output | divide $d$ elements by the denominator | $d$ divisions |
+
+Adding these costs, counting each scalar arithmetic operation as one:
+
+$$
+\begin{aligned}
+C_{\mathrm{linear}}(t)
+&=rd+rd+r+d(2r-1)+(2r-1)+d\\
+&=4rd+3r-1\\
+&=O(rd).
+\end{aligned}
+$$
+
+There is no $t$ in this expression. Every step updates the same-sized state and queries it once. Processing all $N$ positions with this recurrence gives
+
+$$
+C_{\mathrm{linear,prefill}}
+=N(4rd+3r-1)=O(Nrd).
+$$
+
+This is the arithmetic of a straightforward recurrent implementation, not a count for every parallel or chunked kernel. Feature-map evaluation costs are excluded. A fused multiply-add counts as two arithmetic FLOPs. Divisions are counted as one scalar operation here for bookkeeping, not as an assertion of equal latency.
+
+### 6.3 Numerical comparison
+
+Use $N=8192$, $d=128$, and an illustrative mapped dimension $r=128$.
+
+**Full attention, causal prefill:**
+
+$$
+\begin{aligned}
+\text{allowed pairs}
+&=\frac{8192(8193)}2=33{,}558{,}528,\\
+C_{\mathrm{full,prefill}}
+&=511(33{,}558{,}528)-8192(128)\\
+&=17{,}147{,}359{,}232.
+\end{aligned}
+$$
+
+**Linear attention, recurrent prefill:**
+
+$$
+\begin{aligned}
+C_{\mathrm{linear,step}}
+&=4(128)(128)+3(128)-1\\
+&=65{,}919,\\
+C_{\mathrm{linear,prefill}}
+&=8192(65{,}919)=540{,}008{,}448.
+\end{aligned}
+$$
+
+**Full attention, one decode step at position 8192:**
+
+$$
+C_{\mathrm{full}}(8192)
+=4(8192)(128)-8192-128
+=4{,}185{,}984.
+$$
+
+Linear attention still requires only 65,919 scalar arithmetic operations under the stated counting rules.
+
+| Workload | Full attention (main dot products) | Linear attention (state update and query) | Full / Linear |
+|---|---:|---:|---:|
+| Causal prefill | 17.147 G | 0.540 G | 31.75x |
+| One decode step | 4.186 M | 65,919 | 63.50x |
+
+These are illustrative arithmetic counts, not wall-clock speedups. Full softmax's extra operations and linear attention's feature-map evaluation are excluded; memory access, kernel launch costs and GPU utilization also matter.
+
+The choice $r=128$ is illustrative, not the actual dimension of the second-order Taylor mapping for $d=128$. That explicit mapping would have
+
+$$
+r=1+d+\frac{d(d+1)}2=8385,
+$$
+
+which can erase the arithmetic advantage at this sequence length.
+
+### 6.4 Derive the history-cache size
+
+Full attention stores $N$ key vectors and $N$ value vectors per head:
+
+$$
+M_{\mathrm{full}}=2Nd\quad\text{elements}.
+$$
+
+Linear attention stores one $r\times d$ state and one length-$r$ normalization vector:
+
+$$
+M_{\mathrm{linear}}=rd+r\quad\text{elements}.
+$$
+
+At two bytes per element (FP16), the same example gives
+
+$$
+\begin{aligned}
+B_{\mathrm{full}}
+&=2(8192)(128)(2)=4{,}194{,}304\ \text{bytes}\\
+&=4\ \text{MiB},\\
+B_{\mathrm{linear}}
+&=(128^2+128)(2)=33{,}024\ \text{bytes}\\
+&=32.25\ \text{KiB}.
+\end{aligned}
+$$
+
+The capacity ratio is about 127x. If the recurrent state instead uses FP32 (four bytes per element), it occupies 64.5 KiB and the ratio drops to about 63.5x.
+
+### 6.5 Complexity summary
+
 | Attention mechanism | Prefill arithmetic | Per-token decode arithmetic | History state per head |
 |---|---|---|---|
 | Full softmax | $O(N^2d)$ | $O(Nd)$ | $O(Nd)$ |
