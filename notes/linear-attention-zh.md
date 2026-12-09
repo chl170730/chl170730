@@ -14,6 +14,26 @@ $$
 (QK^\top)V=Q(K^\top V).
 $$
 
+下面逐步标出两种计算路径的输入和输出矩阵形状：
+
+$
+\begin{aligned}
+\underbrace{Q}_{N\times d}\underbrace{K^\top}_{d\times N}
+&=\underbrace{A}_{N\times N},\\
+\underbrace{A}_{N\times N}\underbrace{V}_{N\times d}
+&=\underbrace{O}_{N\times d}.
+\end{aligned}
+$
+
+$
+\begin{aligned}
+\underbrace{K^\top}_{d\times N}\underbrace{V}_{N\times d}
+&=\underbrace{S}_{d\times d},\\
+\underbrace{Q}_{N\times d}\underbrace{S}_{d\times d}
+&=\underbrace{O}_{N\times d}.
+\end{aligned}
+$
+
 两种计算顺序的成本差异非常大：
 
 | 计算顺序 | 中间矩阵尺寸 | 总计算复杂度 |
@@ -173,6 +193,42 @@ S=\sum_i\phi(k_i)v_i^\top\in\mathbb{R}^{r\times d},\qquad
 z=\sum_i\phi(k_i)\in\mathbb{R}^r.
 $$
 
+### 矩阵形式及形状（非因果场景）
+
+对每个 Token 独立执行特征映射，原本形状为 $N\times d$ 的 Q 和 K 变为 $N\times r$ 的 $\Phi_Q$ 和 $\Phi_K$，V 仍为 $N\times d$。
+
+$
+\Phi_Q=
+\begin{bmatrix}
+\phi(q_1)^\top\\ \vdots\\ \phi(q_N)^\top
+\end{bmatrix}_{N\times r},
+\qquad
+\Phi_K=
+\begin{bmatrix}
+\phi(k_1)^\top\\ \vdots\\ \phi(k_N)^\top
+\end{bmatrix}_{N\times r}.
+$
+
+$
+\begin{aligned}
+\underbrace{\Phi_K^\top}_{r\times N}
+\underbrace{V}_{N\times d}
+&=\underbrace{S}_{r\times d},\\
+\underbrace{\Phi_K^\top}_{r\times N}
+\underbrace{\mathbf{1}_N}_{N\times1}
+&=\underbrace{z}_{r\times1},\\
+\underbrace{\Phi_Q}_{N\times r}
+\underbrace{S}_{r\times d}
+&=\underbrace{U}_{N\times d},\\
+\underbrace{\Phi_Q}_{N\times r}
+\underbrace{z}_{r\times1}
+&=\underbrace{b}_{N\times1},\\
+O_{ij}&=U_{ij}/b_i.
+\end{aligned}
+$
+
+分母 $b$ 的每个元素对应一个 Query，沿输出的 $d$ 个特征维度广播。两种计算顺序的最终输出均为 $N\times d$。这里使用单个全局状态，适用于所有 Query 均可访问同一组 Key 的非因果场景；因果 Attention 必须为每个 Query 使用对应的前缀状态，见第 6 节。
+
 分子利用结合律和分配律重新组织计算，分母保留归一化功能。Value 不需要执行特征映射。
 
 对于选定的相似度函数，在精确算术下，这种重排是等价的。但它不意味着近似后的相似度函数与原始 Softmax 完全等价。
@@ -207,6 +263,35 @@ $$
 \frac{5(10)+13(20)+25(30)}{5+13+25}.
 $$
 
+将同一个数值例子写成完整矩阵乘法（$t=3$、$d=1$、$r=3$）：
+
+$
+\begin{aligned}
+\underbrace{\begin{bmatrix}
+1&1&1\\
+1&2&3\\
+1/\sqrt2&4/\sqrt2&9/\sqrt2
+\end{bmatrix}}_{\Phi_K^\top:\,3\times3}
+\underbrace{\begin{bmatrix}10\\20\\30\end{bmatrix}}_{V:\,3\times1}
+&=\underbrace{\begin{bmatrix}60\\140\\360/\sqrt2\end{bmatrix}}_{S:\,3\times1},\\
+\underbrace{\begin{bmatrix}
+1&1&1\\
+1&2&3\\
+1/\sqrt2&4/\sqrt2&9/\sqrt2
+\end{bmatrix}}_{\Phi_K^\top:\,3\times3}
+\underbrace{\begin{bmatrix}1\\1\\1\end{bmatrix}}_{3\times1}
+&=\underbrace{\begin{bmatrix}3\\6\\14/\sqrt2\end{bmatrix}}_{z:\,3\times1}.
+\end{aligned}
+$
+
+$
+\underbrace{\begin{bmatrix}1&2&4/\sqrt2\end{bmatrix}}_{1\times3}
+\underbrace{\begin{bmatrix}60\\140\\360/\sqrt2\end{bmatrix}}_{3\times1}
+=\underbrace{[1060]}_{1\times1}.
+$
+
+分母则是 $1\times3$ 的 Query 行向量乘以 $3\times1$ 的 $z$，得到标量 43。将 $1\times1$ 的分子除以 43，即得到输出。
+
 原始 Softmax Attention 的输出约为 $28.509$。差异来自指数核近似，而不是矩阵乘法顺序的改变。
 
 ## 6. 因果 Attention 与 Decode
@@ -231,6 +316,21 @@ $$
 ### 6.1 Full Attention：逐项计算运算量
 
 假设只有一个 Attention Head，Query、Key、Value 的维度均为 $d$，因果序列长度为 $N$。对于位置 $t$ 的 Query，它需要关注包括自己在内的 $t$ 个 Key。
+
+下面是单个 Query 的完整矩阵形状变化。历史 Key 和 Value 矩阵 $K_{\le t}$、$V_{\le t}$ 均为 $t\times d$（包括当前 Token）；原始 Query 是 $d\times1$ 的列向量，转置后参与矩阵乘法。
+
+$
+\begin{aligned}
+\underbrace{q_t^\top}_{1\times d}
+\underbrace{K_{\le t}^\top}_{d\times t}
+&=\underbrace{a_t}_{1\times t},\\
+\operatorname{softmax}\left(\underbrace{a_t/\sqrt d}_{1\times t}\right)
+&=\underbrace{p_t}_{1\times t},\\
+\underbrace{p_t}_{1\times t}
+\underbrace{V_{\le t}}_{t\times d}
+&=\underbrace{o_t^\top}_{1\times d}.
+\end{aligned}
+$
 
 **步骤 A：计算 Query-Key 点积。** 将形状为 $1\times d$ 的 Query 与形状为 $d\times t$ 的 Key 矩阵相乘，得到 $t$ 个点积。每个点积需要 $d$ 次乘法和 $d-1$ 次加法：
 
@@ -257,6 +357,8 @@ C_{\mathrm{full}}(t)
 \end{aligned}
 $$
 
+因果 Prefill 的逻辑得分矩阵和权重矩阵均为 $N\times N$，但只有包含对角线的下三角区域有效。Value 和最终输出均为 $N\times d$。第 $t$ 行只有 $t$ 个有效元素，而不是每一行都计算 $N$ 个有效连接。
+
 对于因果 Prefill，需要计算所有位置的 Query。有效 Query-Key 连接数量形成下三角结构：
 
 $$
@@ -279,6 +381,32 @@ $$
 ### 6.2 Linear Attention：逐项计算状态更新和查询的运算量
 
 设映射后的 Query、Key 维度为 $r$，Value 维度仍然为 $d$。在特征映射已经完成的前提下，每个 Token 执行以下运算：
+
+当前原始 Q、K、V 均为 $d\times1$ 的列向量。经过映射，$\phi(q_t)$、$\phi(k_t)$ 变为 $r\times1$，V 保持不变。整个递归步骤的矩阵形状如下：
+
+$
+\begin{aligned}
+\underbrace{\phi(k_t)}_{r\times1}
+\underbrace{v_t^\top}_{1\times d}
+&=\underbrace{\Delta S_t}_{r\times d},\\
+\underbrace{S_{t-1}}_{r\times d}
++\underbrace{\Delta S_t}_{r\times d}
+&=\underbrace{S_t}_{r\times d},\\
+\underbrace{z_{t-1}}_{r\times1}
++\underbrace{\phi(k_t)}_{r\times1}
+&=\underbrace{z_t}_{r\times1},\\
+\underbrace{\phi(q_t)^\top}_{1\times r}
+\underbrace{S_t}_{r\times d}
+&=\underbrace{u_t}_{1\times d},\\
+\underbrace{\phi(q_t)^\top}_{1\times r}
+\underbrace{z_t}_{r\times1}
+&=\underbrace{b_t}_{1\times1},\\
+\underbrace{u_t}_{1\times d}/\underbrace{b_t}_{\text{scalar}}
+&=\underbrace{o_t^\top}_{1\times d}.
+\end{aligned}
+$
+
+其中 $b_t$ 是标量，沿分子的 $d$ 个元素广播。因果 Prefill 中，每处理一个位置就得到一行 $1\times d$ 的输出，将所有输出堆叠为 $N\times d$。若将所有前缀状态堆叠，逻辑形状为 $N\times r\times d$，归一化状态为 $N\times r$；但顺序递归只需要保留当前状态，并行 Kernel 则可能需要额外工作空间。
 
 | 操作 | 矩阵形状或计算方式 | 运算量 |
 |---|---|---:|
@@ -314,6 +442,23 @@ $$
 ### 6.3 代入具体数值
 
 假设序列长度 $N=8192$，Head Dimension $d=128$，示例特征映射维度 $r=128$。
+
+在最后一个位置 $t=8192$，将上述抽象维度全部代入：
+
+| 步骤 | 输入矩阵形状 | 输出矩阵形状 |
+|---|---|---|
+| Full：QK 得分 | 1×128 · 128×8192 | 1×8192 |
+| Full：Softmax | 1×8192 | 1×8192 |
+| Full：Value 加权求和 | 1×8192 · 8192×128 | 1×128 |
+| Linear：Q、K 特征映射 | 各 128×1 | 各 128×1（示例 r） |
+| Linear：KV 外积 | 128×1 · 1×128 | 128×128 |
+| Linear：更新 S | 128×128 + 128×128 | 128×128 |
+| Linear：更新 z | 128×1 + 128×1 | 128×1 |
+| Linear：计算分子 | 1×128 · 128×128 | 1×128 |
+| Linear：计算分母 | 1×128 · 128×1 | 1×1 |
+| Linear：归一化 | 1×128 / 标量 | 1×128 |
+
+两种 Attention 的输出形状完全相同，但只有 Full Attention 的单步 Decode 路径中存在长度为 8192、随序列增长的 Token 维度。
 
 **Full Attention 的因果 Prefill：**
 
