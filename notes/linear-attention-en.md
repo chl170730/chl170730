@@ -56,25 +56,101 @@ $$
 
 Here $\phi:\mathbb{R}^d\to\mathbb{R}^r$ is a feature map, and $r$ need not equal $d$. For normalized attention, the similarity should be nonnegative and the denominator nonzero.
 
-A useful way to understand the softmax kernel is its Taylor expansion. Start with scalar inputs (so $d=1$):
+### 3.1 Expand the exponential before defining the feature map
+
+Start with scalar inputs ($d=1$), so the softmax similarity is $e^{qk}$. The Taylor series of the exponential around zero (the Maclaurin series) is
 
 $$
-e^{qk}=\sum_{m=0}^{\infty}\frac{q^mk^m}{m!}.
+e^x=1+x+\frac{x^2}{2!}+\frac{x^3}{3!}+\frac{x^4}{4!}+\cdots.
 $$
 
-Define
+Substitute $x=qk$:
 
 $$
-\phi_M(x)=\begin{bmatrix}1 & x & x^2/\sqrt{2!} & \cdots & x^M/\sqrt{M!}\end{bmatrix}^\top.
+\begin{aligned}
+e^{qk}
+&=1+qk+\frac{(qk)^2}{2!}+\frac{(qk)^3}{3!}+\cdots\\
+&=1+qk+\frac{q^2k^2}{2!}+\frac{q^3k^3}{3!}+\cdots\\
+&=1\cdot1+q\cdot k
++\frac{q^2}{\sqrt{2!}}\cdot\frac{k^2}{\sqrt{2!}}
++\frac{q^3}{\sqrt{3!}}\cdot\frac{k^3}{\sqrt{3!}}
++\cdots.
+\end{aligned}
+$$
+
+The last step uses $m!=\sqrt{m!}\sqrt{m!}$. Each term is now a product of a function of $q$ alone and a function of $k$ alone:
+
+$$
+\frac{(qk)^m}{m!}
+=\underbrace{\frac{q^m}{\sqrt{m!}}}_{\text{query only}}
+\underbrace{\frac{k^m}{\sqrt{m!}}}_{\text{key only}}.
+$$
+
+### 3.2 Turn the separated terms into a dot product
+
+Collect the query-only factors in one vector and the key-only factors in another:
+
+$$
+e^{qk}=
+\begin{bmatrix}
+1 & q & q^2/\sqrt{2!} & q^3/\sqrt{3!} & \cdots
+\end{bmatrix}
+\begin{bmatrix}
+1\\ k\\ k^2/\sqrt{2!}\\ k^3/\sqrt{3!}\\ \vdots
+\end{bmatrix}.
+$$
+
+A dot product multiplies corresponding components and sums them, exactly reproducing the expanded series. This is where the feature map comes from; it is not an unexplained transformation applied to Q and K.
+
+To obtain a finite computation, truncate the series at degree $M$:
+
+$$
+\phi_M(x)=\begin{bmatrix}
+1 & x & x^2/\sqrt{2!} & \cdots & x^M/\sqrt{M!}
+\end{bmatrix}^\top.
 $$
 
 Then
 
 $$
-\phi_M(q)^\top\phi_M(k)=\sum_{m=0}^M\frac{(qk)^m}{m!}\longrightarrow e^{qk}.
+\phi_M(q)^\top\phi_M(k)
+=\sum_{m=0}^M\frac{(qk)^m}{m!}
+\approx e^{qk}.
 $$
 
-The infinite series is exact; finite truncation is generally approximate. Not all truncations preserve positivity for arbitrary inputs. In multiple dimensions, the analogous construction uses tensor powers and cross terms, not just elementwise powers. Scaling $q$ and $k$ by $d^{-1/4}$ accounts for the usual $1/\sqrt d$ factor.
+For example, with $q=2$, $k=3$ and $M=2$:
+
+$$
+\begin{bmatrix}1&2&4/\sqrt2\end{bmatrix}
+\begin{bmatrix}1\\3\\9/\sqrt2\end{bmatrix}
+=1+6+18=25.
+$$
+
+This equals the second-order Taylor polynomial evaluated at $qk=6$, but differs from the exact value $e^6\approx403.429$. The low-order approximation is intentionally crude; it demonstrates the factorization, not a practical accuracy guarantee.
+
+For fixed inputs, the infinite series converges to the exact exponential. A finite truncation is generally approximate, and not all truncations preserve positivity for arbitrary inputs.
+
+### 3.3 Extend the construction to real query and key vectors
+
+For vector inputs, the same idea uses tensor powers rather than elementwise powers. For example, let $q=[q_1,q_2]^\top$ and $k=[k_1,k_2]^\top$. The quadratic term includes a cross term:
+
+$$
+\frac{(q^\top k)^2}{2}
+=\frac{q_1^2k_1^2}{2}+q_1q_2k_1k_2+\frac{q_2^2k_2^2}{2}.
+$$
+
+A feature map that reproduces the constant, linear, and quadratic terms is
+
+$$
+\phi_2(x)=
+\begin{bmatrix}
+1 & x_1 & x_2 & x_1^2/\sqrt2 & x_1x_2 & x_2^2/\sqrt2
+\end{bmatrix}^\top.
+$$
+
+Its dot product is exactly $1+q^\top k+(q^\top k)^2/2$. To account for scaled dot-product attention, apply this mapping to $d^{-1/4}q$ and $d^{-1/4}k$, whose inner product is $q^\top k/\sqrt d$.
+
+The crucial result is that the approximate similarity is now a dot product of independently mapped queries and keys. The next section uses that property to move the query outside the sum over historical tokens.
 
 ## 4. Reassociate the mapped attention
 
