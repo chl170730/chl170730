@@ -19,6 +19,8 @@ $$
 
 The shape of every input and output in the two multiplication paths is:
 
+![Matrix multiplication order: QK followed by V, versus KV followed by Q](./assets/associativity-shapes.svg)
+
 $
 \begin{aligned}
 \underbrace{Q}_{N\times d}\underbrace{K^\top}_{d\times N}
@@ -195,6 +197,8 @@ $$
 
 ### Matrix form and shapes (non-causal case)
 
+![Mapped attention: build S and z, calculate numerator and denominator, normalize](./assets/mapped-attention-shapes.svg)
+
 Apply the mapping to each token independently: $Q,K$ of shape $N\times d$ become $\Phi_Q,\Phi_K$ of shape $N\times r$, while $V$ remains $N\times d$.
 
 $
@@ -317,6 +321,8 @@ The state is query-independent and can be reused as the sequence grows. Prefill 
 
 Assume a single attention head, query/key and value dimensions $d$, and a causal sequence of $N$ tokens. At position $t$, the current query attends to $t$ keys, including its own.
 
+![Full attention decode: QK scores, softmax and weighted V with numerical matrix shapes](./assets/full-decode-shapes.svg)
+
 The complete shape flow for a single query is shown below. Here $K_{\le t},V_{\le t}$ each have shape $t\times d$, including the current token. The query is a column vector of shape $d\times1$ before transposition.
 
 $
@@ -381,6 +387,8 @@ The leading term for non-causal dense attention would instead be $4N^2d$. FlashA
 ### 6.2 Linear attention: count state updates and queries
 
 Let the mapped query/key dimension be $r$. The value dimension remains $d$. Once the feature vectors are available, the recurrent formulation performs the following operations for each token:
+
+![Linear attention decode: feature mapping, outer product, state updates, query and normalization](./assets/linear-decode-shapes.svg)
 
 The current raw query, key and value are each $d\times1$ columns. After mapping, $\phi(q_t)$ and $\phi(k_t)$ are $r\times1$ columns; $v_t$ is unchanged. The entire recurrent step has the following shape flow:
 
