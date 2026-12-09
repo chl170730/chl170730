@@ -18,23 +18,23 @@
 
 ![矩阵乘法顺序对比：先 QK 后 V，或先 KV 后 Q](./assets/associativity-shapes.svg)
 
-$
+```math
 \begin{aligned}
 \underbrace{Q}_{N\times d}\underbrace{K^\top}_{d\times N}
 &=\underbrace{A}_{N\times N},\\
 \underbrace{A}_{N\times N}\underbrace{V}_{N\times d}
 &=\underbrace{O}_{N\times d}.
 \end{aligned}
-$
+```
 
-$
+```math
 \begin{aligned}
 \underbrace{K^\top}_{d\times N}\underbrace{V}_{N\times d}
 &=\underbrace{S}_{d\times d},\\
 \underbrace{Q}_{N\times d}\underbrace{S}_{d\times d}
 &=\underbrace{O}_{N\times d}.
 \end{aligned}
-$
+```
 
 两种计算顺序的成本差异非常大：
 
@@ -201,7 +201,7 @@ z=\sum_i\phi(k_i)\in\mathbb{R}^r.
 
 对每个 Token 独立执行特征映射，原本形状为 $`N\times d`$ 的 Q 和 K 变为 $`N\times r`$ 的 $`\Phi_Q`$ 和 $`\Phi_K`$，V 仍为 $`N\times d`$。
 
-$
+```math
 \Phi_Q=
 \begin{bmatrix}
 \phi(q_1)^\top\\ \vdots\\ \phi(q_N)^\top
@@ -211,9 +211,9 @@ $
 \begin{bmatrix}
 \phi(k_1)^\top\\ \vdots\\ \phi(k_N)^\top
 \end{bmatrix}_{N\times r}.
-$
+```
 
-$
+```math
 \begin{aligned}
 \underbrace{\Phi_K^\top}_{r\times N}
 \underbrace{V}_{N\times d}
@@ -229,7 +229,7 @@ $
 &=\underbrace{b}_{N\times1},\\
 O_{ij}&=U_{ij}/b_i.
 \end{aligned}
-$
+```
 
 分母 $`b`$ 的每个元素对应一个 Query，沿输出的 $`d`$ 个特征维度广播。两种计算顺序的最终输出均为 $`N\times d`$。这里使用单个全局状态，适用于所有 Query 均可访问同一组 Key 的非因果场景；因果 Attention 必须为每个 Query 使用对应的前缀状态，见第 6 节。
 
@@ -269,7 +269,7 @@ Query 映射为 $`\phi(q)^\top=[1,2,4/\sqrt 2]`$，因此：
 
 将同一个数值例子写成完整矩阵乘法（$`t=3`$、$`d=1`$、$`r=3`$）：
 
-$
+```math
 \begin{aligned}
 \underbrace{\begin{bmatrix}
 1&1&1\\
@@ -286,13 +286,13 @@ $
 \underbrace{\begin{bmatrix}1\\1\\1\end{bmatrix}}_{3\times1}
 &=\underbrace{\begin{bmatrix}3\\6\\14/\sqrt2\end{bmatrix}}_{z:\,3\times1}.
 \end{aligned}
-$
+```
 
-$
+```math
 \underbrace{\begin{bmatrix}1&2&4/\sqrt2\end{bmatrix}}_{1\times3}
 \underbrace{\begin{bmatrix}60\\140\\360/\sqrt2\end{bmatrix}}_{3\times1}
 =\underbrace{[1060]}_{1\times1}.
-$
+```
 
 分母则是 $`1\times3`$ 的 Query 行向量乘以 $`3\times1`$ 的 $`z`$，得到标量 43。将 $`1\times1`$ 的分子除以 43，即得到输出。
 
@@ -325,7 +325,7 @@ o_t^\top=\frac{\phi(q_t)^\top S_t}{\phi(q_t)^\top z_t}.
 
 下面是单个 Query 的完整矩阵形状变化。历史 Key 和 Value 矩阵 $`K_{\le t}`$、$`V_{\le t}`$ 均为 $`t\times d`$（包括当前 Token）；原始 Query 是 $`d\times1`$ 的列向量，转置后参与矩阵乘法。
 
-$
+```math
 \begin{aligned}
 \underbrace{q_t^\top}_{1\times d}
 \underbrace{K_{\le t}^\top}_{d\times t}
@@ -336,7 +336,7 @@ $
 \underbrace{V_{\le t}}_{t\times d}
 &=\underbrace{o_t^\top}_{1\times d}.
 \end{aligned}
-$
+```
 
 **步骤 A：计算 Query-Key 点积。** 将形状为 $`1\times d`$ 的 Query 与形状为 $`d\times t`$ 的 Key 矩阵相乘，得到 $`t`$ 个点积。每个点积需要 $`d`$ 次乘法和 $`d-1`$ 次加法：
 
@@ -392,7 +392,7 @@ C_{\mathrm{full,prefill}}
 
 当前原始 Q、K、V 均为 $`d\times1`$ 的列向量。经过映射，$`\phi(q_t)`$、$`\phi(k_t)`$ 变为 $`r\times1`$，V 保持不变。整个递归步骤的矩阵形状如下：
 
-$
+```math
 \begin{aligned}
 \underbrace{\phi(k_t)}_{r\times1}
 \underbrace{v_t^\top}_{1\times d}
@@ -412,7 +412,7 @@ $
 \underbrace{u_t}_{1\times d}/\underbrace{b_t}_{\text{scalar}}
 &=\underbrace{o_t^\top}_{1\times d}.
 \end{aligned}
-$
+```
 
 其中 $`b_t`$ 是标量，沿分子的 $`d`$ 个元素广播。因果 Prefill 中，每处理一个位置就得到一行 $`1\times d`$ 的输出，将所有输出堆叠为 $`N\times d`$。若将所有前缀状态堆叠，逻辑形状为 $`N\times r\times d`$，归一化状态为 $`N\times r`$；但顺序递归只需要保留当前状态，并行 Kernel 则可能需要额外工作空间。
 
