@@ -16,6 +16,8 @@ $$
 
 下面逐步标出两种计算路径的输入和输出矩阵形状：
 
+![矩阵乘法顺序对比：先 QK 后 V，或先 KV 后 Q](./assets/associativity-shapes.svg)
+
 $
 \begin{aligned}
 \underbrace{Q}_{N\times d}\underbrace{K^\top}_{d\times N}
@@ -195,6 +197,8 @@ $$
 
 ### 矩阵形式及形状（非因果场景）
 
+![映射后的矩阵计算：构造 S 和 z，计算分子分母，再归一化](./assets/mapped-attention-shapes.svg)
+
 对每个 Token 独立执行特征映射，原本形状为 $N\times d$ 的 Q 和 K 变为 $N\times r$ 的 $\Phi_Q$ 和 $\Phi_K$，V 仍为 $N\times d$。
 
 $
@@ -317,6 +321,8 @@ $$
 
 假设只有一个 Attention Head，Query、Key、Value 的维度均为 $d$，因果序列长度为 $N$。对于位置 $t$ 的 Query，它需要关注包括自己在内的 $t$ 个 Key。
 
+![Full Attention 单步 Decode：QK 得分、Softmax 和 Value 加权求和的具体矩阵形状](./assets/full-decode-shapes.svg)
+
 下面是单个 Query 的完整矩阵形状变化。历史 Key 和 Value 矩阵 $K_{\le t}$、$V_{\le t}$ 均为 $t\times d$（包括当前 Token）；原始 Query 是 $d\times1$ 的列向量，转置后参与矩阵乘法。
 
 $
@@ -381,6 +387,8 @@ $$
 ### 6.2 Linear Attention：逐项计算状态更新和查询的运算量
 
 设映射后的 Query、Key 维度为 $r$，Value 维度仍然为 $d$。在特征映射已经完成的前提下，每个 Token 执行以下运算：
+
+![Linear Attention 单步 Decode：特征映射、外积、状态更新、查询与归一化的具体矩阵形状](./assets/linear-decode-shapes.svg)
 
 当前原始 Q、K、V 均为 $d\times1$ 的列向量。经过映射，$\phi(q_t)$、$\phi(k_t)$ 变为 $r\times1$，V 保持不变。整个递归步骤的矩阵形状如下：
 
