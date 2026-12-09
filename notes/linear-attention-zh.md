@@ -54,26 +54,103 @@ $$
 
 其中 $\phi:\mathbb{R}^d\to\mathbb{R}^r$ 为特征映射（Feature Map），映射维度 $r$ 不必等于原维度 $d$。若要保持非负归一化权重，还需要相似度非负且分母非零。
 
-为了理解如何近似 Softmax 的指数核，以标量输入为例（此时 $d=1$）：
+### 3.1 先展开指数函数，再构造特征映射
+
+先从标量输入开始（$d=1$），此时 Softmax 的指数相似度是 $e^{qk}$。指数函数在零点的泰勒展开（麦克劳林展开）为：
 
 $$
-e^{qk}=\sum_{m=0}^{\infty}\frac{q^mk^m}{m!}.
+e^x=1+x+\frac{x^2}{2!}+\frac{x^3}{3!}+\frac{x^4}{4!}+\cdots.
 $$
 
-定义特征映射：
+将 $x=qk$ 代入：
 
 $$
-\phi_M(x)=\begin{bmatrix}1&x&x^2/\sqrt{2!}&\cdots&x^M/\sqrt{M!}\end{bmatrix}^\top.
+\begin{aligned}
+e^{qk}
+&=1+qk+\frac{(qk)^2}{2!}+\frac{(qk)^3}{3!}+\cdots\\
+&=1+qk+\frac{q^2k^2}{2!}+\frac{q^3k^3}{3!}+\cdots\\
+&=1\cdot1+q\cdot k
++\frac{q^2}{\sqrt{2!}}\cdot\frac{k^2}{\sqrt{2!}}
++\frac{q^3}{\sqrt{3!}}\cdot\frac{k^3}{\sqrt{3!}}
++\cdots.
+\end{aligned}
 $$
 
-则
+最后一步利用了 $m!=\sqrt{m!}\sqrt{m!}$，将阶乘分母平均分配给 Query 和 Key。现在，每一项都被拆成了两个互相独立的因子：
+
+$$
+\frac{(qk)^m}{m!}
+=\underbrace{\frac{q^m}{\sqrt{m!}}}_{\text{query only}}
+\underbrace{\frac{k^m}{\sqrt{m!}}}_{\text{key only}}.
+$$
+
+左侧因子只依赖 Query，右侧因子只依赖 Key。这一步正是解除 Q 与 K 耦合的关键。
+
+### 3.2 将分离后的各项写成向量点积
+
+把所有只依赖 Query 的因子放进一个向量，把所有只依赖 Key 的因子放进另一个向量：
+
+$$
+e^{qk}=
+\begin{bmatrix}
+1 & q & q^2/\sqrt{2!} & q^3/\sqrt{3!} & \cdots
+\end{bmatrix}
+\begin{bmatrix}
+1\\ k\\ k^2/\sqrt{2!}\\ k^3/\sqrt{3!}\\ \vdots
+\end{bmatrix}.
+$$
+
+向量点积的计算规则就是对应元素相乘再求和，因此恰好可以恢复上面的泰勒展开。这就是 Feature Map 的来源，而不是突然对 Q 和 K 进行某种未知变换。
+
+为了让计算可以实际执行，将无限级数截断到第 $M$ 阶：
+
+$$
+\phi_M(x)=\begin{bmatrix}
+1 & x & x^2/\sqrt{2!} & \cdots & x^M/\sqrt{M!}
+\end{bmatrix}^\top.
+$$
+
+于是：
 
 $$
 \phi_M(q)^\top\phi_M(k)
-=\sum_{m=0}^M\frac{(qk)^m}{m!}\longrightarrow e^{qk}.
+=\sum_{m=0}^M\frac{(qk)^m}{m!}
+\approx e^{qk}.
 $$
 
-无限项展开是精确的，截断为有限项后通常只是近似；部分截断阶数在任意输入下无法保证非负性。多维情况下需要张量幂及交叉项，而不是简单的逐元素乘方。将 q 和 k 分别乘以 $d^{-1/4}$ 可处理标准 Attention 的缩放因子。
+例如 $q=2$、$k=3$，只保留到二阶（$M=2$）：
+
+$$
+\begin{bmatrix}1&2&4/\sqrt2\end{bmatrix}
+\begin{bmatrix}1\\3\\9/\sqrt2\end{bmatrix}
+=1+6+18=25.
+$$
+
+这个结果与直接计算 $qk=6$ 的二阶泰勒多项式完全一致，但与精确指数值 $e^6\approx403.429$ 有明显差异。这里使用低阶展开只是为了演示分离原理，不代表实际模型的近似精度。
+
+对于固定输入，无限项展开收敛到精确指数函数；有限项截断通常只是近似，部分截断阶数在任意输入下无法保证非负性。
+
+### 3.3 推广到实际的多维 Query 和 Key
+
+向量输入使用张量幂，而不是简单的逐元素乘方。例如 $q=[q_1,q_2]^\top$、$k=[k_1,k_2]^\top$ 时，二阶项会产生交叉项：
+
+$$
+\frac{(q^\top k)^2}{2}
+=\frac{q_1^2k_1^2}{2}+q_1q_2k_1k_2+\frac{q_2^2k_2^2}{2}.
+$$
+
+因此可以构造保留常数项、一阶项及二阶项的特征映射：
+
+$$
+\phi_2(x)=
+\begin{bmatrix}
+1 & x_1 & x_2 & x_1^2/\sqrt2 & x_1x_2 & x_2^2/\sqrt2
+\end{bmatrix}^\top.
+$$
+
+它的点积恰好等于 $1+q^\top k+(q^\top k)^2/2$。对于标准 Attention 的缩放因子，只需先将 Q 和 K 分别乘以 $d^{-1/4}$ 再进行映射，使其内积等于 $q^\top k/\sqrt d$。
+
+至此，原本耦合在指数函数内部的 Q 与 K，已经被改写成两个独立映射后的向量点积（有限维时通常是近似）。下一节就可以利用这个性质，将 Query 提取到历史 Token 的求和之外。
 
 ## 4. 对映射后的 Attention 使用结合律
 
