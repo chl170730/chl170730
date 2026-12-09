@@ -17,6 +17,26 @@ $$
 (QK^\top)V=Q(K^\top V).
 $$
 
+The shape of every input and output in the two multiplication paths is:
+
+$
+\begin{aligned}
+\underbrace{Q}_{N\times d}\underbrace{K^\top}_{d\times N}
+&=\underbrace{A}_{N\times N},\\
+\underbrace{A}_{N\times N}\underbrace{V}_{N\times d}
+&=\underbrace{O}_{N\times d}.
+\end{aligned}
+$
+
+$
+\begin{aligned}
+\underbrace{K^\top}_{d\times N}\underbrace{V}_{N\times d}
+&=\underbrace{S}_{d\times d},\\
+\underbrace{Q}_{N\times d}\underbrace{S}_{d\times d}
+&=\underbrace{O}_{N\times d}.
+\end{aligned}
+$
+
 The two orders have very different costs:
 
 | Order | Intermediate shape | Total arithmetic complexity |
@@ -173,6 +193,42 @@ S=\sum_i\phi(k_i)v_i^\top\in\mathbb{R}^{r\times d},\qquad
 z=\sum_i\phi(k_i)\in\mathbb{R}^r.
 $$
 
+### Matrix form and shapes (non-causal case)
+
+Apply the mapping to each token independently: $Q,K$ of shape $N\times d$ become $\Phi_Q,\Phi_K$ of shape $N\times r$, while $V$ remains $N\times d$.
+
+$
+\Phi_Q=
+\begin{bmatrix}
+\phi(q_1)^\top\\ \vdots\\ \phi(q_N)^\top
+\end{bmatrix}_{N\times r},
+\qquad
+\Phi_K=
+\begin{bmatrix}
+\phi(k_1)^\top\\ \vdots\\ \phi(k_N)^\top
+\end{bmatrix}_{N\times r}.
+$
+
+$
+\begin{aligned}
+\underbrace{\Phi_K^\top}_{r\times N}
+\underbrace{V}_{N\times d}
+&=\underbrace{S}_{r\times d},\\
+\underbrace{\Phi_K^\top}_{r\times N}
+\underbrace{\mathbf{1}_N}_{N\times1}
+&=\underbrace{z}_{r\times1},\\
+\underbrace{\Phi_Q}_{N\times r}
+\underbrace{S}_{r\times d}
+&=\underbrace{U}_{N\times d},\\
+\underbrace{\Phi_Q}_{N\times r}
+\underbrace{z}_{r\times1}
+&=\underbrace{b}_{N\times1},\\
+O_{ij}&=U_{ij}/b_i.
+\end{aligned}
+$
+
+The denominator $b$ is broadcast across the $d$ output columns of each row. Both the original and reassociated computations produce $N\times d$ outputs. This global-state matrix form is valid when all queries may attend to the same keys; for causal attention each query requires its own prefix state, as described in Section 6.
+
 The numerator uses associativity and distributivity; the denominator retains normalization. Value vectors do not require the feature mapping.
 
 The reassociation is exact for the chosen kernel in exact arithmetic. It does not make an approximate kernel equivalent to the original softmax kernel.
@@ -207,6 +263,35 @@ $$
 \frac{5(10)+13(20)+25(30)}{5+13+25}.
 $$
 
+The same numerical example in matrix form ($t=3$, $d=1$, $r=3$):
+
+$
+\begin{aligned}
+\underbrace{\begin{bmatrix}
+1&1&1\\
+1&2&3\\
+1/\sqrt2&4/\sqrt2&9/\sqrt2
+\end{bmatrix}}_{\Phi_K^\top:\,3\times3}
+\underbrace{\begin{bmatrix}10\\20\\30\end{bmatrix}}_{V:\,3\times1}
+&=\underbrace{\begin{bmatrix}60\\140\\360/\sqrt2\end{bmatrix}}_{S:\,3\times1},\\
+\underbrace{\begin{bmatrix}
+1&1&1\\
+1&2&3\\
+1/\sqrt2&4/\sqrt2&9/\sqrt2
+\end{bmatrix}}_{\Phi_K^\top:\,3\times3}
+\underbrace{\begin{bmatrix}1\\1\\1\end{bmatrix}}_{3\times1}
+&=\underbrace{\begin{bmatrix}3\\6\\14/\sqrt2\end{bmatrix}}_{z:\,3\times1}.
+\end{aligned}
+$
+
+$
+\underbrace{\begin{bmatrix}1&2&4/\sqrt2\end{bmatrix}}_{1\times3}
+\underbrace{\begin{bmatrix}60\\140\\360/\sqrt2\end{bmatrix}}_{3\times1}
+=\underbrace{[1060]}_{1\times1}.
+$
+
+The denominator is a $1\times3$ row times the $3\times1$ vector $z$, yielding the scalar 43. Dividing the $1\times1$ numerator by 43 gives the output.
+
 Original softmax attention gives approximately $28.509$. The discrepancy comes from approximating the exponential kernel, not from changing the multiplication order.
 
 ## 6. Causal attention and decoding
@@ -231,6 +316,21 @@ The state is query-independent and can be reused as the sequence grows. Prefill 
 ### 6.1 Full attention: count the operations
 
 Assume a single attention head, query/key and value dimensions $d$, and a causal sequence of $N$ tokens. At position $t$, the current query attends to $t$ keys, including its own.
+
+The complete shape flow for a single query is shown below. Here $K_{\le t},V_{\le t}$ each have shape $t\times d$, including the current token. The query is a column vector of shape $d\times1$ before transposition.
+
+$
+\begin{aligned}
+\underbrace{q_t^\top}_{1\times d}
+\underbrace{K_{\le t}^\top}_{d\times t}
+&=\underbrace{a_t}_{1\times t},\\
+\operatorname{softmax}\left(\underbrace{a_t/\sqrt d}_{1\times t}\right)
+&=\underbrace{p_t}_{1\times t},\\
+\underbrace{p_t}_{1\times t}
+\underbrace{V_{\le t}}_{t\times d}
+&=\underbrace{o_t^\top}_{1\times d}.
+\end{aligned}
+$
 
 **Step A: compute query-key scores.** Multiplying a row vector of shape $1\times d$ by a key matrix of shape $d\times t$ gives $t$ dot products. Each dot product requires $d$ multiplications and $d-1$ additions:
 
@@ -257,6 +357,8 @@ C_{\mathrm{full}}(t)
 \end{aligned}
 $$
 
+In causal prefill the logical score and weight matrices both have shape $N\times N$, with only the lower triangle (including the diagonal) valid. The value matrix and final output both have shape $N\times d$. Each successive row has $t=1,2,\ldots,N$ valid entries, not $N$ valid entries for every row.
+
 For causal prefill, sum over all query positions. The number of allowed query-key pairs is triangular:
 
 $$
@@ -279,6 +381,32 @@ The leading term for non-causal dense attention would instead be $4N^2d$. FlashA
 ### 6.2 Linear attention: count state updates and queries
 
 Let the mapped query/key dimension be $r$. The value dimension remains $d$. Once the feature vectors are available, the recurrent formulation performs the following operations for each token:
+
+The current raw query, key and value are each $d\times1$ columns. After mapping, $\phi(q_t)$ and $\phi(k_t)$ are $r\times1$ columns; $v_t$ is unchanged. The entire recurrent step has the following shape flow:
+
+$
+\begin{aligned}
+\underbrace{\phi(k_t)}_{r\times1}
+\underbrace{v_t^\top}_{1\times d}
+&=\underbrace{\Delta S_t}_{r\times d},\\
+\underbrace{S_{t-1}}_{r\times d}
++\underbrace{\Delta S_t}_{r\times d}
+&=\underbrace{S_t}_{r\times d},\\
+\underbrace{z_{t-1}}_{r\times1}
++\underbrace{\phi(k_t)}_{r\times1}
+&=\underbrace{z_t}_{r\times1},\\
+\underbrace{\phi(q_t)^\top}_{1\times r}
+\underbrace{S_t}_{r\times d}
+&=\underbrace{u_t}_{1\times d},\\
+\underbrace{\phi(q_t)^\top}_{1\times r}
+\underbrace{z_t}_{r\times1}
+&=\underbrace{b_t}_{1\times1},\\
+\underbrace{u_t}_{1\times d}/\underbrace{b_t}_{\text{scalar}}
+&=\underbrace{o_t^\top}_{1\times d}.
+\end{aligned}
+$
+
+Here $b_t$ is a scalar, broadcast across all $d$ numerator elements. During causal prefill, the same step produces one $1\times d$ output row at each position, which are stacked into an $N\times d$ matrix. A conceptual stack of all prefix states has shape $N\times r\times d$, with normalization states $N\times r$, but a sequential recurrence need only retain the current states. Parallel kernels may use extra workspace.
 
 | Operation | Shape / calculation | Arithmetic count |
 |---|---|---:|
@@ -312,6 +440,23 @@ This is the arithmetic of a straightforward recurrent implementation, not a coun
 ### 6.3 Numerical comparison
 
 Use $N=8192$, $d=128$, and an illustrative mapped dimension $r=128$.
+
+The dimensions become concrete at the final position $t=8192$:
+
+| Step | Input shapes | Output shape |
+|---|---|---|
+| Full: QK scores | 1×128 · 128×8192 | 1×8192 |
+| Full: softmax | 1×8192 | 1×8192 |
+| Full: weighted V | 1×8192 · 8192×128 | 1×128 |
+| Linear: map Q and K | each 128×1 | each 128×1 (illustrative r) |
+| Linear: KV outer product | 128×1 · 1×128 | 128×128 |
+| Linear: update S | 128×128 + 128×128 | 128×128 |
+| Linear: update z | 128×1 + 128×1 | 128×1 |
+| Linear: numerator | 1×128 · 128×128 | 1×128 |
+| Linear: denominator | 1×128 · 128×1 | 1×1 |
+| Linear: divide | 1×128 / scalar | 1×128 |
+
+The two paths return the same output shape, but only the full-attention path contains a growing token axis of length 8192 at decode time.
 
 **Full attention, causal prefill:**
 
